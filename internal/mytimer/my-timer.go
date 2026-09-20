@@ -58,6 +58,8 @@ func (me *Timer) reset(when time.Time) {
 	}
 }
 func (me *Timer) When() time.Time {
+	me.mu.RLock()
+	defer me.mu.RUnlock()
 	return me.when
 }
 
