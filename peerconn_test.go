@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	g "github.com/anacrolix/generics"
+	"github.com/anacrolix/log"
 	"github.com/go-quicktest/qt"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
@@ -393,6 +394,20 @@ func TestReceiveLargeRequest(t *testing.T) {
 	req.Length = 2 << 20
 	qt.Check(t, qt.IsNil(pc.onReadRequest(req, false)))
 	qt.Check(t, qt.Equals(pc.messageWriter.writeBuffer.Len(), 17))
+}
+
+func TestPeerRequestDataReadFailedClosedDeletesUnread(t *testing.T) {
+	tor := &Torrent{logger: log.Default, storage: &storage.Torrent{}}
+	req := newRequest(0, 0, defaultChunkSize)
+	pc := &PeerConn{
+		Peer:               Peer{t: tor, logger: log.Default},
+		unreadPeerRequests: map[Request]struct{}{req: {}},
+	}
+	tor.closed.Set()
+
+	pc.peerRequestDataReadFailed(errors.New("torrent closed"), req)
+
+	qt.Check(t, qt.HasLen(pc.unreadPeerRequests, 0))
 }
 
 func TestChunkOverflowsPiece(t *testing.T) {
