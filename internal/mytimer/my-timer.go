@@ -17,13 +17,13 @@ type Timer struct {
 	f      Func
 	t      *time.Timer
 	inited bool
-	// pending is set when an update is requested while the timer callback is
-	// running. The callback computes its own result from state that predates
-	// such an update, so the update has to be applied when the callback
-	// returns. Dropping it would lose the wakeup: the callback could return
-	// the zero time, which leaves the timer disarmed with no run pending.
-	pending bool
-	// pendingWhen is the time requested by the update that set pending.
+	// pendingWhen is the time requested by an update that arrived while the
+	// timer callback was running. The callback computes its own result from
+	// state that predates such an update, so the update has to be applied when
+	// the callback returns. Dropping it would lose the wakeup: the callback
+	// could return the zero time, which leaves the timer disarmed with no run
+	// pending. The zero time is never recorded, since a request for no run must
+	// not cancel a run that is still due.
 	pendingWhen time.Time
 }
 
@@ -54,17 +54,21 @@ func (me *Timer) update(when time.Time) {
 	if !me.t.Stop() {
 		// Timer callback might be active.
 		if !me.when.IsZero() {
-			// The timer already fired, and its callback resets the timer when it
-			// returns. Remember the update so that it is applied then, instead
-			// of dropping it and possibly leaving the timer with no run pending.
-			me.pending = true
-			me.pendingWhen = when
+			// The timer already fired and its callback resets the timer when it
+			// returns. Remember the request instead of dropping it, so that it
+			// is applied then. Otherwise the timer could be left disarmed while
+			// a run is still due. Keep the earliest requested run: a request to
+			// run earlier must not be lost. The zero time is not recorded, since
+			// a request for no run must not cancel a run that is still due.
+			if !when.IsZero() && (me.pendingWhen.IsZero() || when.Before(me.pendingWhen)) {
+				me.pendingWhen = when
+			}
 			return
 		}
 	}
 	// The timer is disarmed or was armed for a different time, so this update
-	// takes over the schedule and no pending update is left to apply.
-	me.pending = false
+	// takes over the schedule and no pending request is left to apply.
+	me.pendingWhen = time.Time{}
 	me.reset(when)
 }
 
@@ -87,14 +91,14 @@ func (me *Timer) innerCallback() {
 	// already).
 	when := me.f()
 	me.mu.Lock()
-	if me.pending {
+	if !me.pendingWhen.IsZero() {
 		pending := me.pendingWhen
-		me.pending = false
-		// The update was requested while the callback was running. It and the
-		// callback's own result are both schedules computed from the same
-		// state, so keep the earlier one: a request to run earlier must not be
-		// lost, and a request for no run must not displace a scheduled run.
-		if !pending.IsZero() && (when.IsZero() || pending.Before(when)) {
+		me.pendingWhen = time.Time{}
+		// The request was made while the callback was running. Both it and the
+		// callback's own result are schedules for the next run, so keep the
+		// earlier one: a request to run earlier must not be lost, and a request
+		// for no run must not displace a scheduled run.
+		if when.IsZero() || pending.Before(when) {
 			when = pending
 		}
 	}
