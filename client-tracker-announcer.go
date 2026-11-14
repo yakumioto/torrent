@@ -547,7 +547,7 @@ func (me *regularTrackerAnnounceDispatcher) singleAnnounceAttempter(key torrentT
 	} else {
 		ctx, cancel := context.WithTimeout(context.TODO(), tracker.DefaultTrackerAnnounceTimeout)
 		defer cancel()
-		me.singleAnnounce(ctx, key, event, logger, t)
+		_ = me.singleAnnounce(ctx, key, event, logger, t)
 	}
 }
 
@@ -579,9 +579,9 @@ func (me *regularTrackerAnnounceDispatcher) announceStopped(ctx context.Context,
 			"short infohash", key.ShortInfohash,
 			"url", key.url,
 		)
-		me.singleAnnounce(ctx, key, tracker.Stopped, logger, t)
-		if state := me.announceStates[key]; state != nil && state.Err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", key.url, state.Err))
+		err := me.singleAnnounce(ctx, key, tracker.Stopped, logger, t)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key.url, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -594,7 +594,7 @@ func (me *regularTrackerAnnounceDispatcher) singleAnnounce(
 	event tracker.AnnounceEvent,
 	logger *slog.Logger,
 	t *Torrent,
-) {
+) (err error) {
 	// A logger that includes the nice torrent group so we know what the announce is for.
 	logger = logger.With(t.slogGroup())
 	req := t.announceRequest(event, key.ShortInfohash)
@@ -628,6 +628,7 @@ func (me *regularTrackerAnnounceDispatcher) singleAnnounce(
 		}
 	})
 	t.addPeers(peerInfos(nil).AppendFromTracker(resp.Peers))
+	return err
 }
 
 // Updates the announce state, shared by regularTrackerAnnounceDispatcher and Torrent, but it lives in Torrent
