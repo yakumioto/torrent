@@ -545,12 +545,51 @@ func (me *regularTrackerAnnounceDispatcher) singleAnnounceAttempter(key torrentT
 			state.lastAttemptCompleted = time.Now()
 		})
 	} else {
-		me.singleAnnounce(key, event, logger, t)
+		ctx, cancel := context.WithTimeout(context.TODO(), tracker.DefaultTrackerAnnounceTimeout)
+		defer cancel()
+		me.singleAnnounce(ctx, key, event, logger, t)
 	}
+}
+
+// AnnounceStopped synchronously tells every regular tracker that this torrent
+// is stopping and waits for the responses. It must be called before Drop: once
+// the torrent is dropped it is no longer registered, and the final announce is
+// left to the asynchronous dispatcher. A failed flush does not prevent the
+// remaining trackers from being told; every failure is joined into the result.
+func (t *Torrent) AnnounceStopped(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cl := t.cl
+	cl.lock()
+	defer cl.unlock()
+	if t.isDropped() {
+		return errTorrentClosed
+	}
+	return cl.regularTrackerAnnounceDispatcher.announceStopped(ctx, t)
+}
+
+func (me *regularTrackerAnnounceDispatcher) announceStopped(ctx context.Context, t *Torrent) error {
+	var errs []error
+	for key := range t.regularTrackerAnnounceState {
+		if _, ok := me.trackerClients[key.url]; !ok {
+			continue
+		}
+		logger := me.logger.With(
+			"short infohash", key.ShortInfohash,
+			"url", key.url,
+		)
+		me.singleAnnounce(ctx, key, tracker.Stopped, logger, t)
+		if state := me.announceStates[key]; state != nil && state.Err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key.url, state.Err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Actually do an announce. We know *Torrent is accessible.
 func (me *regularTrackerAnnounceDispatcher) singleAnnounce(
+	ctx context.Context,
 	key torrentTrackerAnnouncerKey,
 	event tracker.AnnounceEvent,
 	logger *slog.Logger,
@@ -560,8 +599,6 @@ func (me *regularTrackerAnnounceDispatcher) singleAnnounce(
 	logger = logger.With(t.slogGroup())
 	req := t.announceRequest(event, key.ShortInfohash)
 	me.torrentClient.unlock()
-	ctx, cancel := context.WithTimeout(context.TODO(), tracker.DefaultTrackerAnnounceTimeout)
-	defer cancel()
 	logger.Debug("announcing", "req", req)
 	resp, err := me.trackerClients[key.url].client.Announce(ctx, req, me.getAnnounceOpts())
 	now := time.Now()
