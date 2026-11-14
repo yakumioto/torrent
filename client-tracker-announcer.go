@@ -241,9 +241,16 @@ func (me *regularTrackerAnnounceDispatcher) getTrackerNextAnnounce(key trackerAn
 	panicif.NotEq(me.announceIndex.Len(), me.announceData.Len())
 	gte := me.announceIndex.MinRecord()
 	gte.url = key
-	return indexed.IterClusteredWhere(me.announceIndex, gte, func(r nextAnnounceRecord) bool {
+	for r := range indexed.IterClusteredWhere(me.announceIndex, gte, func(r nextAnnounceRecord) bool {
 		return r.url == key
-	}).First()
+	}) {
+		// A completed stopped announce has no next event. Its retained record
+		// must not hide other torrents waiting to announce to this tracker.
+		if !r.When.IsZero() {
+			return g.Some(r)
+		}
+	}
+	return
 }
 
 var nextAnnounceRecordCols = []any{
