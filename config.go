@@ -46,12 +46,27 @@ type ClientTrackerConfig struct {
 	// The cap on the doubling described above. Set it to FailedAnnounceMinInterval to retry at a
 	// constant interval.
 	FailedAnnounceMaxInterval time.Duration
+	// The shortest interval the client will accept from a tracker's response,
+	// instead of following the tracker's value directly. It keeps a tracker from
+	// making the client reannounce in a tight loop. Zero uses the one minute
+	// default.
+	MinAnnounceInterval time.Duration
 }
 
 const (
 	defaultFailedAnnounceMinInterval = time.Minute
 	defaultFailedAnnounceMaxInterval = 30 * time.Minute
+	defaultMinAnnounceInterval       = time.Minute
 )
+
+// minAnnounceInterval is the shortest interval accepted from a tracker's
+// response. A tracker may not make us reannounce faster than this.
+func (cfg *ClientTrackerConfig) minAnnounceInterval() time.Duration {
+	if cfg.MinAnnounceInterval > 0 {
+		return cfg.MinAnnounceInterval
+	}
+	return defaultMinAnnounceInterval
+}
 
 // failedAnnounceInterval is how long to wait after an announce that failed, given how many
 // consecutive failures there have been (1 for the first).

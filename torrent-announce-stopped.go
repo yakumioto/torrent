@@ -90,7 +90,7 @@ func (me *regularTrackerAnnounceDispatcher) announceStopped(ctx context.Context,
 			state.lastOk = lastAnnounceOk{
 				AnnouncedEvent: target.req.Event,
 				// The tracker controls this. Don't let it make us reannounce in a tight loop.
-				Interval:  max(time.Duration(resp.Interval)*time.Second, minAnnounceInterval),
+				Interval:  max(time.Duration(resp.Interval)*time.Second, me.torrentClient.config.minAnnounceInterval()),
 				NumPeers:  len(resp.Peers),
 				Completed: completed,
 			}

@@ -793,7 +793,7 @@ func (me *regularTrackerAnnounceDispatcher) applyResult(res announceResult) {
 			state.lastOk = lastAnnounceOk{
 				AnnouncedEvent: res.req.Event,
 				// The tracker controls this. Don't let it make us reannounce in a tight loop.
-				Interval:  max(time.Duration(res.resp.Interval)*time.Second, minAnnounceInterval),
+				Interval:  max(time.Duration(res.resp.Interval)*time.Second, me.torrentClient.config.minAnnounceInterval()),
 				NumPeers:  len(res.resp.Peers),
 				Completed: res.completed,
 			}
@@ -1020,9 +1020,6 @@ func (me *regularTrackerAnnounceDispatcher) nextAnnounceEvent(key torrentTracker
 	// TODO: Shorten and modify intervals here. Check for completion/stopped etc.
 	return tracker.None, lastOk.Completed.Add(lastOk.Interval)
 }
-
-// The shortest reannounce interval we accept from a tracker.
-const minAnnounceInterval = time.Minute
 
 type lastAnnounceOk struct {
 	AnnouncedEvent tracker.AnnounceEvent
