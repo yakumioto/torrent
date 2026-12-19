@@ -24,7 +24,7 @@ func (t *Torrent) updatePieceRequestOrderPiece(pieceIndex int) (changed bool) {
 		return pro.pieces.Update(key, t.requestStrategyPieceOrderState(pieceIndex))
 	}
 	// TODO: This might eject a piece that could count toward being unverified?
-	pending := !t.ignorePieceForRequests(pieceIndex)
+	pending := !t.ignorePieceForRequests(pieceIndex) && t.pieceOrderStateNeeded(pieceIndex)
 	if pending {
 		newState := t.requestStrategyPieceOrderState(pieceIndex)
 		old := pro.pieces.Add(key, newState)
@@ -80,9 +80,21 @@ func (t *Torrent) addRequestOrderPiece(i int) {
 	}
 	pro := t.getPieceRequestOrder()
 	key := t.pieceRequestOrderKey(i)
-	if t.hasStorageCap() || !t.ignorePieceForRequests(i) {
+	if t.hasStorageCap() || (!t.ignorePieceForRequests(i) && t.pieceOrderStateNeeded(i)) {
 		pro.Add(key, t.requestStrategyPieceOrderState(i))
 	}
+}
+
+// pieceOrderStateNeeded reports whether piece i can be requested or verified.
+// A piece at PiecePriorityNone that is not being hashed can never be
+// requested, so it needs no entry in the per-client request order. Torrents
+// restored at startup start out with every piece at priority none; keeping an
+// order entry for each of them costs ~250 bytes per piece, and a library of a
+// few thousand torrents pays that for pieces nobody asked for.
+func (t *Torrent) pieceOrderStateNeeded(i int) bool {
+	p := t.piece(i)
+	return t.requestStrategyPieceOrderState(i).Priority != PiecePriorityNone ||
+		p.hashing || p.marking || p.queuedForHash()
 }
 
 func (t *Torrent) getPieceRequestOrder() *requestStrategy.PieceRequestOrder {
