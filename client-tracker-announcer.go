@@ -331,12 +331,19 @@ func (me *regularTrackerAnnounceDispatcher) getTrackerNextAnnounce(key trackerAn
 	panicif.NotEq(me.announceIndex.Len(), me.announceData.Len())
 	gte := me.announceIndex.MinRecord()
 	gte.url = key
-	ret = me.announceIndex.GetGte(gte)
-	if !ret.Ok {
-		return
-	}
-	if ret.Value.active || ret.Value.url != key {
-		ret.SetNone()
+	// A record with no next event (a completed stopped announce, say) has a zero
+	// When and sorts first as overdue forever. It must not hide other torrents
+	// on the same tracker that still have an announce pending.
+	for r := range indexed.IterClusteredWhere(me.announceIndex, gte, func(r nextAnnounceRecord) bool {
+		return r.url == key
+	}) {
+		if r.When.IsZero() {
+			continue
+		}
+		if r.active {
+			return
+		}
+		return g.Some(r)
 	}
 	return
 }
@@ -818,6 +825,7 @@ func (me *regularTrackerAnnounceDispatcher) resetAnnounceStateForReadd(key torre
 		state.lastAttemptCompleted = time.Time{}
 		state.sentCompleted = false
 		state.reannounce = false
+		state.flushedStopped = false
 	})
 }
 
@@ -962,6 +970,10 @@ func (me *regularTrackerAnnounceDispatcher) nextAnnounceEvent(key torrentTracker
 		t = nil
 	}
 	if t == nil {
+		if state.flushedStopped {
+			// A synchronous AnnounceStopped flush already sent the stopped event.
+			return
+		}
 		// Our lastOk attempt was an error.
 		if state.Err != nil {
 			return
@@ -975,6 +987,12 @@ func (me *regularTrackerAnnounceDispatcher) nextAnnounceEvent(key torrentTracker
 			return
 		}
 		return tracker.Stopped, time.Now()
+	}
+	if state.flushedStopped {
+		// A synchronous AnnounceStopped flush already told the tracker we are leaving. Nothing
+		// further is wanted while the torrent is registered; the key is forgotten once the
+		// torrent is dropped.
+		return tracker.None, lastOk.Completed.Add(lastOk.Interval)
 	}
 	// Extend `when` if there was an error on the lastOk attempt. Not required for Stopped because
 	// that gives up on error anyway.
@@ -1014,6 +1032,10 @@ type lastAnnounceOk struct {
 }
 
 type announceState struct {
+	// A synchronous AnnounceStopped flush already sent the stopped event for
+	// this tracker. No further announce is wanted while the torrent stays
+	// registered; the announce row is forgotten once the flush syncs state.
+	flushedStopped bool
 	// An announce is wanted now, whatever the interval (Torrent.Reannounce). Cleared when one is
 	// attempted.
 	reannounce           bool
